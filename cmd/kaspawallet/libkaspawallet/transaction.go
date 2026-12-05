@@ -170,13 +170,7 @@ func IsTransactionFullySigned(partiallySignedTransactionBytes []byte) (bool, err
 
 func isTransactionFullySigned(partiallySignedTransaction *serialization.PartiallySignedTransaction) bool {
 	for _, input := range partiallySignedTransaction.PartiallySignedInputs {
-		numSignatures := 0
-		for _, pair := range input.PubKeySignaturePairs {
-			if pair.Signature != nil {
-				numSignatures++
-			}
-		}
-		if uint32(numSignatures) < input.MinimumSignatures {
+		if input.MissingSignatures() > 0 {
 			return false
 		}
 	}

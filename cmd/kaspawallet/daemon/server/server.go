@@ -73,16 +73,22 @@ func Start(params *dagconfig.Params, listen, rpcServer string, keysFilePath stri
 	if err != nil {
 		return (errors.Wrapf(err, "Error listening to TCP on %s", listen))
 	}
-	log.Infof("Listening to TCP on %s", listen)
+	log.Infof("Wallet daemon listening on %s", listener.Addr())
 
-	log.Infof("Connecting to a node at %s...", rpcServer)
-	rpcClient, err := connectToRPC(params, rpcServer, timeout)
+	rpcAddress, err := params.NormalizeRPCServerAddress(rpcServer)
 	if err != nil {
-		return (errors.Wrapf(err, "Error connecting to RPC server %s", rpcServer))
+		return errors.Wrapf(err, "Invalid node gRPC address %q", rpcServer)
 	}
-	backgroundRPCClient, err := connectToRPC(params, rpcServer, timeout)
+	_, port, _ := net.SplitHostPort(rpcAddress) // The normalized address includes the port.
+	log.Infof("Connecting to node gRPC at %s (wallet option --rpcserver)", rpcAddress)
+	log.Infof("Rusty Kaspa node options: --utxoindex --rpclisten=127.0.0.1:%s (for a remote wallet daemon, use the node's reachable interface IP)", port)
+	rpcClient, err := connectToRPC(rpcAddress, timeout)
 	if err != nil {
-		return (errors.Wrapf(err, "Error making a second connection to RPC server %s", rpcServer))
+		return errors.Wrapf(err, "Error connecting to node gRPC at %s", rpcAddress)
+	}
+	backgroundRPCClient, err := connectToRPC(rpcAddress, timeout)
+	if err != nil {
+		return errors.Wrapf(err, "Error making a second connection to node gRPC at %s", rpcAddress)
 	}
 
 	log.Infof("Connected, reading keys file %s...", keysFilePath)

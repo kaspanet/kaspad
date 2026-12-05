@@ -27,25 +27,34 @@ func rawTxInSignature(extendedKey *bip32.ExtendedKey, tx *externalapi.DomainTran
 	return txscript.RawTxInSignature(tx, idx, hashType, schnorrKeyPair, sighashReusedValues)
 }
 
-// Sign signs the transaction with the given private keys
+// Sign signs the transaction with the given private keys. If all applicable
+// signatures are already present, it returns the original bytes unchanged.
 func Sign(params *dagconfig.Params, mnemonics []string, serializedPSTx []byte, ecdsa bool) ([]byte, error) {
 	partiallySignedTransaction, err := serialization.DeserializePartiallySignedTransaction(serializedPSTx)
 	if err != nil {
 		return nil, err
 	}
 
+	if len(mnemonics) == 0 {
+		return nil, errors.New("this wallet has no private keys to sign with")
+	}
+	addedSignatures := false
 	for _, mnemonic := range mnemonics {
-		err = sign(params, mnemonic, partiallySignedTransaction, ecdsa)
+		added, err := sign(params, mnemonic, partiallySignedTransaction, ecdsa)
 		if err != nil {
 			return nil, err
 		}
+		addedSignatures = addedSignatures || added
+	}
+	if !addedSignatures {
+		return serializedPSTx, nil
 	}
 	return serialization.SerializePartiallySignedTransaction(partiallySignedTransaction)
 }
 
-func sign(params *dagconfig.Params, mnemonic string, partiallySignedTransaction *serialization.PartiallySignedTransaction, ecdsa bool) error {
+func sign(params *dagconfig.Params, mnemonic string, partiallySignedTransaction *serialization.PartiallySignedTransaction, ecdsa bool) (bool, error) {
 	if isTransactionFullySigned(partiallySignedTransaction) {
-		return nil
+		return false, nil
 	}
 
 	sighashReusedValues := &consensushashing.SighashReusedValues{}
@@ -60,40 +69,52 @@ func sign(params *dagconfig.Params, mnemonic string, partiallySignedTransaction 
 		partiallySignedTransaction.Tx.Inputs[i].SigOpCount = byte(len(partiallySignedInput.PubKeySignaturePairs))
 	}
 
-	signed := false
+	matched, signed := false, false
 	for i, partiallySignedInput := range partiallySignedTransaction.PartiallySignedInputs {
+		remaining := partiallySignedInput.MissingSignatures()
+		if remaining == 0 {
+			continue
+		}
 		isMultisig := len(partiallySignedInput.PubKeySignaturePairs) > 1
 		path := defaultPath(isMultisig)
 		extendedKey, err := extendedKeyFromMnemonicAndPath(mnemonic, path, params)
 		if err != nil {
-			return err
+			return false, err
 		}
 
 		derivedKey, err := extendedKey.DeriveFromPath(partiallySignedInput.DerivationPath)
 		if err != nil {
-			return err
+			return false, err
 		}
 
 		derivedPublicKey, err := derivedKey.Public()
 		if err != nil {
-			return err
+			return false, err
 		}
 
 		for _, pair := range partiallySignedInput.PubKeySignaturePairs {
-			if pair.ExtendedPublicKey == derivedPublicKey.String() {
-				pair.Signature, err = rawTxInSignature(derivedKey, partiallySignedTransaction.Tx, i, consensushashing.SigHashAll, sighashReusedValues, ecdsa)
-				if err != nil {
-					return err
-				}
-
-				signed = true
+			if pair.ExtendedPublicKey != derivedPublicKey.String() {
+				continue
+			}
+			matched = true
+			if len(pair.Signature) > 0 {
+				continue
+			}
+			pair.Signature, err = rawTxInSignature(derivedKey, partiallySignedTransaction.Tx, i, consensushashing.SigHashAll, sighashReusedValues, ecdsa)
+			if err != nil {
+				return false, err
+			}
+			signed = true
+			remaining--
+			if remaining == 0 {
+				break
 			}
 		}
 	}
 
-	if !signed {
-		return errors.Errorf("Public key doesn't match any of the transaction public keys")
+	if !matched {
+		return false, errors.New("this wallet's key does not match any signer for the inputs that still need signatures")
 	}
 
-	return nil
+	return signed, nil
 }

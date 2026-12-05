@@ -34,6 +34,20 @@ type PubKeySignaturePair struct {
 	Signature         []byte
 }
 
+// MissingSignatures returns the number of additional signatures this input needs.
+func (input *PartiallySignedInput) MissingSignatures() uint32 {
+	remaining := input.MinimumSignatures
+	for _, pair := range input.PubKeySignaturePairs {
+		if remaining == 0 {
+			break
+		}
+		if len(pair.Signature) > 0 {
+			remaining--
+		}
+	}
+	return remaining
+}
+
 // Clone creates a deep-clone of this PartiallySignedTransaction
 func (pst *PartiallySignedTransaction) Clone() *PartiallySignedTransaction {
 	clone := &PartiallySignedTransaction{

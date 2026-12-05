@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
 	"io/ioutil"
 	"os"
@@ -9,6 +10,7 @@ import (
 	"github.com/kaspanet/kaspad/cmd/kaspawallet/daemon/server"
 	"github.com/kaspanet/kaspad/cmd/kaspawallet/keys"
 	"github.com/kaspanet/kaspad/cmd/kaspawallet/libkaspawallet"
+	"github.com/kaspanet/kaspad/cmd/kaspawallet/libkaspawallet/serialization"
 	"github.com/pkg/errors"
 )
 
@@ -23,6 +25,9 @@ func sign(conf *signConfig) error {
 	keysFile, err := keys.ReadKeysFile(conf.NetParams(), conf.KeysFile)
 	if err != nil {
 		return err
+	}
+	if len(keysFile.EncryptedMnemonics) == 0 {
+		return errors.New("this wallet is watch-only. Choose a signer's keys file with --keys-file")
 	}
 
 	if len(conf.Password) == 0 {
@@ -47,32 +52,61 @@ func sign(conf *signConfig) error {
 	}
 
 	updatedPartiallySignedTransactions := make([][]byte, len(partiallySignedTransactions))
+	addedSignatures := false
 	for i, partiallySignedTransaction := range partiallySignedTransactions {
 		updatedPartiallySignedTransactions[i], err =
 			libkaspawallet.Sign(conf.NetParams(), privateKeys, partiallySignedTransaction, keysFile.ECDSA)
 		if err != nil {
-			return err
+			return errors.Wrapf(err, "could not sign transaction #%d", i+1)
+		}
+		if !bytes.Equal(partiallySignedTransaction, updatedPartiallySignedTransactions[i]) {
+			addedSignatures = true
 		}
 	}
 
-	areAllTransactionsFullySigned := true
-	for _, updatedPartiallySignedTransaction := range updatedPartiallySignedTransactions {
-		// This is somewhat redundant to check all transactions, but we do that just-in-case
-		isFullySigned, err := libkaspawallet.IsTransactionFullySigned(updatedPartiallySignedTransaction)
-		if err != nil {
-			return err
-		}
-		if !isFullySigned {
-			areAllTransactionsFullySigned = false
-		}
+	progress, fullySigned, err := signatureProgress(updatedPartiallySignedTransactions)
+	if err != nil {
+		return err
 	}
-
-	if areAllTransactionsFullySigned {
-		fmt.Fprintln(os.Stderr, "The transaction is signed and ready to broadcast")
-	} else {
-		fmt.Fprintln(os.Stderr, "Successfully signed transaction")
+	if !addedSignatures {
+		if fullySigned {
+			return errors.New("no signatures added: already fully signed and ready to broadcast")
+		}
+		return errors.New("this wallet has already signed. Choose another cosigner's keys file with --keys-file")
 	}
-
+	fmt.Fprint(os.Stderr, progress)
+	if fullySigned {
+		fmt.Fprintln(os.Stderr, "Fully signed and ready to broadcast")
+	}
 	fmt.Println(server.EncodeTransactionsToHex(updatedPartiallySignedTransactions))
 	return nil
+}
+
+func signatureProgress(transactions [][]byte) (string, bool, error) {
+	var progress strings.Builder
+	fullySigned := true
+	for i, transaction := range transactions {
+		tx, err := serialization.DeserializePartiallySignedTransaction(transaction)
+		if err != nil {
+			return "", false, err
+		}
+		var minMissing, maxMissing uint32
+		for j, input := range tx.PartiallySignedInputs {
+			missing := input.MissingSignatures()
+			if j == 0 || missing < minMissing {
+				minMissing = missing
+			}
+			maxMissing = max(maxMissing, missing)
+		}
+		if maxMissing > 0 {
+			fullySigned = false
+		}
+		fmt.Fprintf(&progress, "Transaction #%d, signatures still needed per input: %d", i+1, minMissing)
+		if minMissing != maxMissing {
+			fmt.Fprintf(&progress, " to %d", maxMissing)
+		}
+		progress.WriteByte('\n')
+	}
+
+	return progress.String(), fullySigned, nil
 }

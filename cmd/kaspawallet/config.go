@@ -128,8 +128,8 @@ type newAddressConfig struct {
 type startDaemonConfig struct {
 	KeysFile  string `long:"keys-file" short:"f" description:"Keys file location (default: ~/.kaspawallet/keys.json (*nix), %USERPROFILE%\\AppData\\Local\\Kaspawallet\\key.json (Windows))"`
 	Password  string `long:"password" short:"p" description:"Wallet password"`
-	RPCServer string `long:"rpcserver" short:"s" description:"RPC server to connect to"`
-	Listen    string `long:"listen" short:"l" description:"Address to listen on (default: 0.0.0.0:8082)"`
+	RPCServer string `long:"rpcserver" short:"s" description:"Kaspa node gRPC address (host[:port], uses the selected network's RPC port when omitted)"`
+	Listen    string `long:"listen" short:"l" description:"Address where the wallet daemon accepts wallet commands"`
 	Timeout   uint32 `long:"wait-timeout" short:"w" description:"Waiting timeout for RPC calls, seconds (default: 30 s)"`
 	Profile   string `long:"profile" description:"Enable HTTP profiling on given port -- NOTE port must be between 1024 and 65536"`
 	config.NetworkFlags
@@ -229,7 +229,9 @@ func parseCommandLine() (subCommand string, config interface{}) {
 		RPCServer: defaultRPCServer,
 		Listen:    defaultListen,
 	}
-	parser.AddCommand(startDaemonSubCmd, "Start the wallet daemon", "Start the wallet daemon", startDaemonConf)
+	parser.AddCommand(startDaemonSubCmd, "Start the wallet daemon",
+		"Start the wallet daemon. On the Rusty Kaspa node, enable the UTXO index with --utxoindex "+
+			"and bind gRPC with --rpclisten=<node-interface-IP>:<port>.", startDaemonConf)
 	parser.AddCommand(versionSubCmd, "Get the wallet version", "Get the wallet version", &versionConfig{})
 	getDaemonVersionConf := &getDaemonVersionConfig{DaemonAddress: defaultListen}
 	parser.AddCommand(getDaemonVersionSubCmd, "Get the wallet daemon version", "Get the wallet daemon version", getDaemonVersionConf)
