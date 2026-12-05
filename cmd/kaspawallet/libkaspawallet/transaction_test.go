@@ -1,6 +1,7 @@
 package libkaspawallet_test
 
 import (
+	"bytes"
 	"fmt"
 	"github.com/kaspanet/kaspad/cmd/kaspawallet/libkaspawallet/serialization"
 	"github.com/kaspanet/kaspad/domain/consensus/utils/constants"
@@ -140,9 +141,23 @@ func TestMultisig(t *testing.T) {
 				t.Fatal("Unexpectedly succeed to extract a valid transaction out of unsigned transaction")
 			}
 
+			otherMnemonic, err := libkaspawallet.CreateMnemonic()
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, wrongKeys := range [][]string{nil, {otherMnemonic}} {
+				if _, err := libkaspawallet.Sign(params, wrongKeys, unsignedTransaction, ecdsa); err == nil {
+					t.Fatal("Expected signing with no matching private keys to fail")
+				}
+			}
+
 			signedTxStep1, err := libkaspawallet.Sign(params, mnemonics[:1], unsignedTransaction, ecdsa)
 			if err != nil {
 				t.Fatalf("Sign: %+v", err)
+			}
+			repeated, err := libkaspawallet.Sign(params, mnemonics[:1], signedTxStep1, ecdsa)
+			if err != nil || !bytes.Equal(repeated, signedTxStep1) {
+				t.Fatalf("Expected signing twice with the same key to preserve the original bytes: %v", err)
 			}
 
 			isFullySigned, err = libkaspawallet.IsTransactionFullySigned(signedTxStep1)

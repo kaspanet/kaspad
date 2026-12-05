@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
 	"io/ioutil"
 	"os"
@@ -23,6 +24,9 @@ func sign(conf *signConfig) error {
 	keysFile, err := keys.ReadKeysFile(conf.NetParams(), conf.KeysFile)
 	if err != nil {
 		return err
+	}
+	if len(keysFile.EncryptedMnemonics) == 0 {
+		return errors.New("this wallet is watch-only. Choose a signer's keys file with --keys-file")
 	}
 
 	if len(conf.Password) == 0 {
@@ -47,11 +51,15 @@ func sign(conf *signConfig) error {
 	}
 
 	updatedPartiallySignedTransactions := make([][]byte, len(partiallySignedTransactions))
+	addedSignatures := false
 	for i, partiallySignedTransaction := range partiallySignedTransactions {
 		updatedPartiallySignedTransactions[i], err =
 			libkaspawallet.Sign(conf.NetParams(), privateKeys, partiallySignedTransaction, keysFile.ECDSA)
 		if err != nil {
-			return err
+			return errors.Wrapf(err, "could not sign transaction #%d", i+1)
+		}
+		if !bytes.Equal(partiallySignedTransaction, updatedPartiallySignedTransactions[i]) {
+			addedSignatures = true
 		}
 	}
 
@@ -67,6 +75,12 @@ func sign(conf *signConfig) error {
 		}
 	}
 
+	if !addedSignatures {
+		if areAllTransactionsFullySigned {
+			return errors.New("no signatures added: already fully signed and ready to broadcast")
+		}
+		return errors.New("this wallet has already signed. Choose another cosigner's keys file with --keys-file")
+	}
 	if areAllTransactionsFullySigned {
 		fmt.Fprintln(os.Stderr, "The transaction is signed and ready to broadcast")
 	} else {
